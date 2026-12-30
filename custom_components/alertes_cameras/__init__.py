@@ -1,0 +1,68 @@
+"""Choose when Reolink cameras send an alert to the phones."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from homeassistant.components import frontend, panel_custom
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.storage import Store
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
+
+from . import api
+from .const import DOMAIN, PANEL_PATH
+from .engine import AlertEngine
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+PLATFORMS = [Platform.SWITCH]
+PANEL_URL = f"/{DOMAIN}/panel.js"
+
+type AlertConfigEntry = ConfigEntry[AlertEngine]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the settings page."""
+    path = Path(__file__).parent / "frontend" / "panel.js"
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(PANEL_URL, str(path), False)]
+    )
+    api.async_register(hass)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> bool:
+    """Start the alerts and add the page to the menu."""
+    engine = AlertEngine(hass, entry)
+    await engine.async_load()
+    entry.runtime_data = engine
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    engine.async_start()
+    integration = await async_get_integration(hass, DOMAIN)
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=PANEL_PATH,
+        webcomponent_name="alertes-cameras-panel",
+        sidebar_title="Alertes caméras",
+        sidebar_icon="mdi:cctv",
+        module_url=f"{PANEL_URL}?v={integration.version}",
+        require_admin=False,
+    )
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> bool:
+    """Stop the alerts and remove the page."""
+    if unloaded := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        frontend.async_remove_panel(hass, PANEL_PATH)
+        await entry.runtime_data.async_stop()
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> None:
+    """Delete the saved settings."""
+    await Store(hass, 1, DOMAIN).async_remove()

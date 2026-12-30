@@ -1,0 +1,11 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Camera alerts",
+        "description": "An “Alertes caméras” page will be added to the sidebar. All the settings are there."
+      }
+    }
+  },
+  "entity": { "switch": { "alerts": { "name": "Alerts active" } } }
+}
