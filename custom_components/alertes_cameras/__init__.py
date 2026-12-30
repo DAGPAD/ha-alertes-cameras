@@ -1,4 +1,4 @@
-"""Choose when Reolink cameras send an alert to the phones."""
+"""Alarm routines and alerts of the Reolink cameras."""
 
 from __future__ import annotations
 
@@ -37,6 +37,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> bool:
     """Start the alerts and add the page to the menu."""
+    if entry.title == "Alertes caméras":
+        # Name used before version 2.
+        hass.config_entries.async_update_entry(entry, title="Sécurité maison")
     engine = AlertEngine(hass, entry)
     await engine.async_load()
     entry.runtime_data = engine
@@ -47,8 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> boo
         hass,
         frontend_url_path=PANEL_PATH,
         webcomponent_name="alertes-cameras-panel",
-        sidebar_title="Alertes caméras",
-        sidebar_icon="mdi:cctv",
+        sidebar_title="Sécurité maison",
+        sidebar_icon="mdi:shield-home",
         module_url=f"{PANEL_URL}?v={integration.version}",
         require_admin=False,
     )

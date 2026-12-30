@@ -80,13 +80,13 @@ async def test_pause(hass, house, freezer):
         "mobile_app_notification_action", {"action": "ALERTES_CAMERAS_PAUSE_1H"}
     )
     await hass.async_block_till_done()
-    assert hass.states.get("switch.alertes_cameras_alerts_active").state == "off"
+    assert hass.states.get("switch.securite_maison_camera_alerts").state == "off"
     await house.detect()
     assert not house.calls["Google"]
     freezer.tick(timedelta(minutes=61))
     async_fire_time_changed(hass, dt_util.utcnow())
     await hass.async_block_till_done()
-    assert hass.states.get("switch.alertes_cameras_alerts_active").state == "on"
+    assert hass.states.get("switch.securite_maison_camera_alerts").state == "on"
     await house.detect()
     assert len(house.calls["Google"]) == 1
 

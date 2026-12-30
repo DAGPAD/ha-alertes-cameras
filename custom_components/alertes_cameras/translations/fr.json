@@ -2,10 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Alertes caméras",
-        "description": "Une page « Alertes caméras » va s'ajouter au menu de gauche. Tous les réglages s'y trouvent."
+        "title": "Sécurité maison",
+        "description": "Une page « Sécurité maison » va s'ajouter au menu de gauche. Tous les réglages s'y trouvent."
       }
     }
   },
-  "entity": { "switch": { "alerts": { "name": "Alertes actives" } } }
+  "entity": { "switch": { "alerts": { "name": "Alertes des caméras" } } }
 }

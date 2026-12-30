@@ -19,5 +19,5 @@ class AlertConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Ask for a confirmation."""
         if user_input is not None:
-            return self.async_create_entry(title="Alertes caméras", data={})
+            return self.async_create_entry(title="Sécurité maison", data={})
         return self.async_show_form(step_id="user")

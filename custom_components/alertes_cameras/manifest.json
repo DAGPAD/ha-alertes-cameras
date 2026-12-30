@@ -1,7 +1,7 @@
 {
   "domain": "alertes_cameras",
-  "name": "Alertes caméras",
-  "after_dependencies": ["alarm_control_panel", "mobile_app", "notify", "reolink"],
+  "name": "Sécurité maison",
+  "after_dependencies": ["alarm_control_panel", "automation", "mobile_app", "notify", "reolink"],
   "codeowners": ["@DAGPAD"],
   "config_flow": true,
   "dependencies": ["camera", "frontend", "http", "panel_custom", "websocket_api"],
@@ -10,5 +10,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/DAGPAD/ha-alertes-cameras/issues",
   "single_config_entry": true,
-  "version": "1.2.0"
+  "version": "2.0.0"
 }

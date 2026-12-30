@@ -26,6 +26,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .alarm import AlarmRoutines
 from .const import (
     ACTION_PAUSE,
     ALWAYS,
@@ -66,6 +67,7 @@ class AlertEngine:
         self.paused_until: str | None = None
         self.history: list[dict[str, Any]] = []
         self.images: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
+        self.routines = AlarmRoutines(self)
         self._last_mode: str | None = None
         self._last_sent: dict[str, tuple[datetime, int]] = {}
         self._detections: dict[str, er.RegistryEntry] = {}
@@ -88,6 +90,8 @@ class AlertEngine:
         self.paused_until = data["paused_until"]
         self.history = data["history"]
         self._last_mode = data["last_mode"]
+        # Missing in the settings saved before version 2.
+        self.routines.load(data.get("routines", {}))
 
     @callback
     def async_start(self) -> None:
@@ -103,9 +107,11 @@ class AlertEngine:
         )
         self._track()
         self._schedule_resume()
+        self.routines.refresh()
 
     async def async_stop(self) -> None:
         """Stop and save."""
+        self.routines.stop()
         for unsub in (self._unsub_states, self._unsub_pause):
             if unsub:
                 unsub()
@@ -121,6 +127,7 @@ class AlertEngine:
             "paused_until": self.paused_until,
             "history": self.history,
             "last_mode": self._last_mode,
+            "routines": self.routines.config,
         }
 
     @callback
@@ -333,6 +340,7 @@ class AlertEngine:
             self.alarm = changes["alarm"]
             self._last_mode = None
             self._track()
+            self.routines.refresh()
         if "phones" in changes:
             self.phones = changes["phones"]
         self._changed()
@@ -352,6 +360,43 @@ class AlertEngine:
         if entry is None:
             raise HomeAssistantError("Cette détection n'existe plus")
         self.rules[detection_id] = merge_rule(self.rule(entry), changes)
+        self._changed()
+
+    @callback
+    def update_routine(self, block: str, changes: dict[str, Any]) -> None:
+        """Change what the alarm does by itself."""
+        self.routines.update(block, changes)
+        self._changed()
+
+    @callback
+    def refresh_page(self) -> None:
+        """Show the new state on the page."""
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    async def log_alarm(
+        self, message: str, level: str, title: str = "Alarme"
+    ) -> None:
+        """Write an alarm event in the journal, and notify unless the level is off."""
+        item = {
+            "id": uuid4().hex,
+            "time": dt_util.now().isoformat(),
+            "alarm": True,
+            "camera": title,
+            "message": message,
+            "level": level,
+            "mode": self.mode,
+            "sent": 0,
+            "errors": [],
+        }
+        self.history = [item, *self.history][:HISTORY_SIZE]
+        if level != "off":
+            item["sent"], item["errors"] = await self.notify(
+                level,
+                title,
+                message,
+                tag=f"{DOMAIN}_alarm_{item['id']}",
+                alarm=True,
+            )
         self._changed()
 
     @callback
@@ -410,6 +455,7 @@ class AlertEngine:
             "mode": self.mode,
             "phones": self.all_phones(),
             "paused": self.paused,
+            "routines": self.routines.snapshot(),
             "paused_until": self.paused_until if self.paused else None,
             "history": [
                 {**item, "image": self.image_url(item["id"])} for item in self.history
@@ -532,6 +578,7 @@ class AlertEngine:
         tag: str,
         image: str | None = None,
         source: str | None = None,
+        alarm: bool = False,
     ) -> tuple[int, list[str]]:
         """Send to the chosen phones; return how many got it and the failures."""
         phones = [phone for phone in self.all_phones() if phone["selected"]]
@@ -547,7 +594,7 @@ class AlertEngine:
                 {
                     "title": title,
                     "message": message,
-                    "data": payload(level, phone["apple"], tag, image, source),
+                    "data": payload(level, phone["apple"], tag, image, source, alarm),
                 },
                 blocking=True,
             )
@@ -564,7 +611,12 @@ class AlertEngine:
 
 
 def payload(
-    level: str, apple: bool, tag: str, image: str | None, source: str | None
+    level: str,
+    apple: bool,
+    tag: str,
+    image: str | None,
+    source: str | None,
+    alarm: bool = False,
 ) -> dict[str, Any]:
     """Return the options of the notification for iPhone or Android."""
     url = f"/?more-info-entity-id={source}" if source else f"/{PANEL_PATH}"
@@ -573,7 +625,7 @@ def payload(
         "group": DOMAIN,
         "actions": [{"action": "URI", "title": "Réglages", "uri": f"/{PANEL_PATH}"}],
     }
-    if level != "critical":
+    if level != "critical" and not alarm:
         # Not on a critical alert, where a tap by mistake would silence an intrusion.
         data["actions"].insert(0, {"action": ACTION_PAUSE, "title": "Pause 1 h"})
     if image:
@@ -588,11 +640,12 @@ def payload(
             data["push"] = {"interruption-level": "passive"}
         return data
     data["clickAction"] = url
+    channel = "Alarme" if alarm else "Caméras"
     if level == "critical":
         # Rings like an alarm clock, even when the phone is on silent.
         data.update(ttl=0, priority="high", channel="alarm_stream")
     elif level == "silent":
-        data.update(channel="Caméras (discrètes)", importance="low")
+        data.update(channel=f"{channel} (discrètes)", importance="low")
     else:
-        data.update(ttl=0, priority="high", channel="Caméras", importance="high")
+        data.update(ttl=0, priority="high", channel=channel, importance="high")
     return data

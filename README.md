@@ -1,10 +1,30 @@
-# Alertes caméras pour Home Assistant
+# Sécurité maison pour Home Assistant
 
-Choisis quand tes caméras Reolink t'envoient une alerte. Tout se règle sur une page dans le menu de Home Assistant, sans YAML.
+L'alarme, les détecteurs de fumée et les alertes de tes caméras Reolink, réglés sur une seule page dans le menu de Home Assistant, sans YAML.
 
-![Page de réglage, avec des caméras d'exemple](images/page.png)
+![Page de réglage, avec des appareils d'exemple](images/page.png)
 
-## Ce que tu peux régler
+## Alarme
+
+Chaque bloc s'active séparément. Tout est éteint au départ.
+
+| Bloc | Ce qu'il fait |
+|---|---|
+| Départ | Active le mode Absent quand tous les habitants sont partis |
+| Arrivée | Désactive l'alarme quand un habitant rentre |
+| Nuit | À l'heure choisie, active l'alarme et ferme les volets, sauf si une pièce est encore occupée |
+| Matin | Au premier mouvement, désactive l'alarme, ouvre les volets, allume tes appareils et lance une radio |
+| Déclenchement | Quand l'alarme sonne : sirènes, lumières, clignotement, boutons et notification |
+
+Si l'alarme refuse de s'activer ou de se désactiver, tu reçois une notification critique. Avec Alarmo, elle nomme la porte restée ouverte.
+
+L'onglet montre aussi tes automatisations qui utilisent déjà l'alarme, pour couper celles que tu remplaces.
+
+## Fumée
+
+Choisis tes détecteurs, puis autant de sirènes, de lumières et de volets que tu veux. Ce bloc marche même si l'alarme est désactivée ou les alertes des caméras en pause. Il complète tes détecteurs et ne les remplace pas : si Home Assistant est arrêté, seule leur propre sirène sonne.
+
+## Caméras
 
 Pour chaque caméra et chaque détection (personne, véhicule, animal, visiteur, mouvement…) :
 
@@ -22,16 +42,16 @@ Le bouton **Tester** de chaque caméra envoie tout de suite une notification nor
 | Normale | Sonne comme une notification classique |
 | Critique | Sonne même en silencieux. Sur Android, elle utilise le volume des alarmes |
 
-La page montre aussi les 50 dernières alertes et permet de tout mettre en pause.
+L'onglet **Journal** montre les 50 derniers événements. Les alertes des caméras peuvent être mises en pause.
 
 ## Installation avec HACS
 
 1. Dans HACS, ouvre le menu **⋮** en haut à droite, puis **Dépôts personnalisés**.
 2. Colle `https://github.com/DAGPAD/ha-alertes-cameras`, choisis le type **Intégration**, puis ajoute-le.
-3. Cherche **Alertes caméras** dans HACS et télécharge-le.
+3. Cherche **Sécurité maison** dans HACS et télécharge-le.
 4. Redémarre Home Assistant.
-5. Va dans **Paramètres → Appareils et services → Ajouter une intégration** et choisis **Alertes caméras**.
-6. Ouvre **Alertes caméras** dans le menu de gauche, onglet **Réglages**, puis choisis les téléphones et l'alarme.
+5. Va dans **Paramètres → Appareils et services → Ajouter une intégration** et choisis **Sécurité maison**.
+6. Ouvre **Sécurité maison** dans le menu de gauche, onglet **Réglages**, puis choisis les téléphones et l'alarme.
 
 Il faut l'intégration Reolink de Home Assistant et l'appli Home Assistant sur chaque téléphone.
 
@@ -41,7 +61,9 @@ Il faut l'intégration Reolink de Home Assistant et l'appli Home Assistant sur c
 - **Alarme injoignable :** le dernier mode connu est utilisé. S'il est inconnu, c'est le niveau le plus fort.
 - **Caméra lente :** si la photo n'arrive pas en 5 secondes, l'alerte part sans photo.
 - **Photos :** les 20 dernières sont gardées en mémoire, jusqu'au redémarrage de Home Assistant.
-- **Automatisations :** l'interrupteur « Alertes actives » met les alertes en pause ou les réactive.
+- **Automatisations :** l'interrupteur « Alertes des caméras » met les alertes des caméras en pause ou les réactive.
+- **Code de l'alarme :** il est gardé dans Home Assistant et n'est jamais réaffiché.
+- **Position inconnue :** si le téléphone d'un habitant n'a plus de position, l'alarme ne s'active pas toute seule.
 - **Droits :** seul un administrateur peut changer les réglages.
 
 ## Développement

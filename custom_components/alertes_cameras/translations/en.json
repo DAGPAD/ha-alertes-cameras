@@ -2,10 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Camera alerts",
-        "description": "An “Alertes caméras” page will be added to the sidebar. All the settings are there."
+        "title": "Home security",
+        "description": "An “Sécurité maison” page will be added to the sidebar. All the settings are there."
       }
     }
   },
-  "entity": { "switch": { "alerts": { "name": "Alerts active" } } }
+  "entity": { "switch": { "alerts": { "name": "Camera alerts" } } }
 }
