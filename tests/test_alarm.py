@@ -221,7 +221,7 @@ async def test_siren(hass, house, calls):
     await settle(hass)
     assert {c.data["entity_id"] for c in on} == {LAMP, "siren.a", "siren.b", BLINK}
     assert len(press) == 1
-    assert "L'alarme sonne : binary_sensor.door" == house.engine.history[0]["message"]
+    assert "L'alarme sonne : binary_sensor.door" in [i["message"] for i in house.engine.history]
     assert house.engine.snapshot()["routines"]["ringing"] == ["siren"]
     set_alarm(hass, "unavailable")
     await settle(hass)

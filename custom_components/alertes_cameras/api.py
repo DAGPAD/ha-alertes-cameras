@@ -95,6 +95,15 @@ ROUTINES = {
             vol.Optional("buttons"): entities("button", "input_button"),
             vol.Optional("presses"): vol.All(int, vol.Range(1, 20)),
             vol.Optional("turn_off"): bool,
+            vol.Optional("photos"): bool,
+        }
+    ),
+    "watch": vol.Schema(
+        {
+            **NOTIFY,
+            vol.Optional("battery"): vol.All(int, vol.Range(1, 90)),
+            vol.Optional("delay"): vol.All(int, vol.Range(5, 1440)),
+            vol.Optional("ignored"): [str],
         }
     ),
     "smoke": vol.Schema(
@@ -121,7 +130,7 @@ def get_engine(hass: HomeAssistant) -> AlertEngine | None:
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register the commands and the pictures."""
-    for command in (subscribe, settings, camera, rule, copy, pause, test, test_camera, routine, test_routine, stop_signal):
+    for command in (subscribe, settings, camera, rule, copy, lighting, test_lighting, pause, test, test_camera, routine, test_routine, stop_signal):
         websocket_api.async_register_command(hass, command)
     hass.http.register_view(ImageView)
 
@@ -230,6 +239,38 @@ def rule(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
 
 
 @websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/lighting",
+        vol.Required("camera"): str,
+        vol.Required("changes"): {
+            vol.Optional("enabled"): bool,
+            vol.Optional("lights"): entities("light", "switch", "input_boolean"),
+            vol.Optional("kinds"): [str],
+            vol.Optional("minutes"): vol.All(int, vol.Range(1, 240)),
+            vol.Optional("when"): vol.In(["night", "hours", "always"]),
+            vol.Optional("start"): TIME,
+            vol.Optional("end"): TIME,
+        },
+    }
+)
+@websocket_api.require_admin
+@callback
+def lighting(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+    """Change the lights of a camera."""
+    _run(hass, connection, msg, "update_lighting", msg["camera"], msg["changes"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/test_lighting", vol.Required("camera"): str}
+)
+@websocket_api.require_admin
+@callback
+def test_lighting(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+    """Try the lights of a camera."""
+    _run(hass, connection, msg, "test_lighting", msg["camera"])
+
+
+@websocket_api.websocket_command(
     {vol.Required("type"): f"{DOMAIN}/copy", vol.Required("camera"): str}
 )
 @websocket_api.require_admin
@@ -308,7 +349,7 @@ def routine(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/test_routine",
-        vol.Required("block"): vol.In(["departure", "arrival", "morning", "siren", "smoke"]),
+        vol.Required("block"): vol.In(["departure", "arrival", "morning", "siren", "smoke", "alert"]),
     }
 )
 @websocket_api.require_admin
@@ -318,7 +359,10 @@ async def test_routine(hass: HomeAssistant, connection: Any, msg: dict[str, Any]
     if (engine := get_engine(hass)) is None:
         connection.send_error(msg["id"], "not_loaded", "Sécurité maison est arrêté")
         return
-    await engine.routines.test(msg["block"])
+    if msg["block"] == "alert":
+        engine.routines.test_alert()
+    else:
+        await engine.routines.test(msg["block"])
     connection.send_result(msg["id"])
 
 

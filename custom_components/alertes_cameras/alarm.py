@@ -8,6 +8,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from homeassistant.components.automation import (
     automations_with_device,
@@ -98,6 +99,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "buttons": [],
         "presses": 2,
         "turn_off": False,
+        "photos": True,
         "notify": "critical",
     },
     "smoke": {
@@ -110,6 +112,14 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "covers": [],
         "turn_off": False,
         "notify": "critical",
+    },
+    # Detectors and cameras that stop working; the devices are found alone.
+    "watch": {
+        "enabled": True,
+        "battery": 20,
+        "delay": 30,
+        "ignored": [],
+        "notify": "normal",
     },
 }
 CHECK_AFTER = 10
@@ -139,6 +149,8 @@ class AlarmRoutines:
         self._morning_done: str | None = None
         self._signals: dict[str, asyncio.Task[None]] = {}
         self._smoky: set[str] = set()
+        # The alert that the buttons of the notifications can end.
+        self._alert_ids: dict[str, str] = {}
 
     # ---------- Settings ----------
 
@@ -440,6 +452,7 @@ class AlarmRoutines:
         """Light the house, and keep these lights when the simulation stops."""
         lights = self.config["arrival"]["turn_on"]
         self.engine.presence.let_go(lights)
+        self.engine.lighting.let_go(lights)
         self._run(self._each("homeassistant", "turn_on", lights))
 
     @callback
@@ -471,6 +484,7 @@ class AlarmRoutines:
                 for entity in self.config["departure"]["turn_off"]
                 if is_on(self.hass.states.get(entity))
                 and not self.engine.presence.lit(entity)
+                and entity not in self.engine.lighting.until
             ],
         )
 
@@ -591,6 +605,7 @@ class AlarmRoutines:
     async def _morning_actions(self) -> None:
         """Open the house."""
         morning = self.config["morning"]
+        self.engine.lighting.let_go(morning["turn_on"])
         await asyncio.gather(
             *(self._move_cover(c, morning["position"]) for c in morning["covers"]),
             self._each("homeassistant", "turn_on", morning["turn_on"]),
@@ -627,6 +642,8 @@ class AlarmRoutines:
             # Keep going when the alarm is only out of reach.
             if new is None or new.state not in INVALID:
                 self.stop_signal("siren")
+            if new is not None and new.state == DISARMED:
+                self._alert_ids.pop("siren", None)
             return
         if old is None or old.state == "triggered" or not self.config["siren"]["enabled"]:
             return
@@ -634,7 +651,51 @@ class AlarmRoutines:
         sensors = new.attributes.get("open_sensors")
         names = [self._name(s) for s in sensors] if isinstance(sensors, dict) else []
         text = "L'alarme sonne" + (f" : {', '.join(names)}" if names else "")
-        self._run(self._tell(text, self.config["siren"]["notify"]))
+        self._alert_ids["siren"] = uuid4().hex
+        self._announce(self._alert_ids["siren"], text, self.config["siren"]["notify"])
+
+    @callback
+    def _announce(self, alert_id: str, text: str, level: str) -> None:
+        """Send the alert with its buttons, then the pictures."""
+        source = self.engine.likely_camera()
+        first = self._run(
+            self.engine.log_alarm(
+                text,
+                level,
+                actions=self.engine.alarm_actions(alert_id, source),
+                source=source,
+            )
+        )
+        if self.config["siren"]["photos"] and level != "off":
+            # The alert already rang: the pictures do not have to.
+            quiet = "silent" if level == "silent" else "normal"
+            test = alert_id == self._alert_ids.get("test")
+            text = "Essai de photo" if test else "Photo pendant l'alarme"
+            self._run(self.engine.alarm_photos(alert_id, quiet, first, text))
+
+    @callback
+    def phone_action(self, alert_id: str, false_alarm: bool) -> None:
+        """Handle "Couper la sirène" and "Fausse alerte"."""
+        block = next((b for b, i in self._alert_ids.items() if i == alert_id), None)
+        if block is None:
+            text = "Cette alerte est terminée. Ouvre l'appli pour agir sur l'alarme"
+            self._run(self._tell(text, "normal"))
+        elif block == "test":
+            name = "Fausse alerte" if false_alarm else "Couper la sirène"
+            self._run(self._tell(f"Essai réussi : le bouton « {name} » marche", "normal"))
+        elif false_alarm and block == "siren":
+            self.stop_signal("siren")
+            self._run(self._disarm("fausse alerte", "silent"))
+        else:
+            self.stop_signal(block)
+            self._run(self._tell("Sirène coupée depuis le téléphone", "silent"))
+
+    @callback
+    def test_alert(self) -> None:
+        """Send what an intrusion sends, without any noise."""
+        self._alert_ids["test"] = uuid4().hex
+        text = "Essai : voici ce que tu recevras si l'alarme sonne"
+        self._announce(self._alert_ids["test"], text, "normal")
 
     @callback
     def _check_smoke(self, _event: Event | None = None) -> None:
@@ -662,13 +723,36 @@ class AlarmRoutines:
             return
         self._smoky.update(fresh)
         self._start_signal("smoke")
+        self._alert_ids["smoke"] = uuid4().hex
         names = ", ".join(self._name(sensor) for sensor in fresh)
-        self._run(self._tell(f"Fumée détectée : {names}", smoke["notify"], "Fumée"))
+        self._run(
+            self.engine.log_alarm(
+                f"Fumée détectée : {names}",
+                smoke["notify"],
+                "Fumée",
+                actions=self.engine.alarm_actions(
+                    self._alert_ids["smoke"], None, false_alarm=False
+                ),
+            )
+        )
 
     @property
     def ringing(self) -> list[str]:
         """List the blocks that are making noise or light."""
         return list(self._signals)
+
+    def uses(self, entity_id: str) -> bool:
+        """Tell whether a running alert controls this device."""
+        return any(
+            entity_id in self.config[block]["turn_on"]
+            or entity_id in self.config[block]["blink"]
+            for block in self._signals
+        )
+
+    @callback
+    def switch(self, service: str, entity_id: str) -> None:
+        """Turn a device on or off without waiting."""
+        self._run(self._call("homeassistant", service, entity_id))
 
     @property
     def in_alert(self) -> bool:

@@ -256,6 +256,15 @@ class PresenceEngine:
         return self.active and bool(self._handled.get(entity_id, {}).get("mine"))
 
     @callback
+    def adopt(self, entity_id: str) -> bool:
+        """Keep a light that is on, if it belongs to the plan of this moment."""
+        item = self._handled.get(entity_id)
+        if not self.active or item is None or item["off_tries"]:
+            return False
+        item.update(mine=True, seen=True)
+        return True
+
+    @callback
     def let_go(self, entities: list[str]) -> None:
         """Never turn these devices off: somebody is using them now."""
         for entity_id in entities:

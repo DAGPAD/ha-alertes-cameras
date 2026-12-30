@@ -28,7 +28,9 @@ from homeassistant.util import slugify
 
 from .alarm import AlarmRoutines
 from .const import (
+    ACTION_FALSE,
     ACTION_PAUSE,
+    ACTION_STOP,
     ALWAYS,
     ARMED_MODES,
     DISARMED,
@@ -40,8 +42,10 @@ from .const import (
     PANEL_PATH,
     SIGNAL_UPDATE,
 )
+from .lighting import Lighting
 from .presence.engine import PresenceEngine
 from .rules import default_rule, in_schedule, level_for, merge_rule
+from .watch import DeviceWatch
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +53,7 @@ FOREVER = "forever"
 HISTORY_SIZE = 50
 IMAGES_SIZE = 20
 IMAGE_TIMEOUT = 5
+SEEN_LATELY = timedelta(minutes=2)
 # Sharpest pictures first.
 STREAMS = ("snapshots", "main", "snapshots_sub", "sub")
 
@@ -70,8 +75,12 @@ class AlertEngine:
         self.images: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
         self.routines = AlarmRoutines(self)
         self.presence = PresenceEngine(self)
+        self.watch = DeviceWatch(self)
+        self.lighting = Lighting(self)
         self._last_mode: str | None = None
         self._last_sent: dict[str, tuple[datetime, int]] = {}
+        # When each camera last saw something.
+        self._last_seen: dict[str, datetime] = {}
         self._detections: dict[str, er.RegistryEntry] = {}
         self._unsub_states: CALLBACK_TYPE | None = None
         self._unsub_pause: CALLBACK_TYPE | None = None
@@ -95,6 +104,8 @@ class AlertEngine:
         self._last_mode = data["last_mode"]
         # Missing in the settings saved before version 2.
         self.routines.load(data.get("routines", {}))
+        self.watch.alerted = data.get("alerted", {})
+        self.lighting.load(data.get("lighting", {}))
 
     @callback
     def async_start(self) -> None:
@@ -112,10 +123,13 @@ class AlertEngine:
         self._schedule_resume()
         self.routines.refresh()
         self.presence.async_start()
+        self.watch.async_start()
+        self.lighting.async_start()
 
     async def async_stop(self) -> None:
         """Stop and save."""
         self.routines.stop()
+        self.lighting.stop()
         await self.presence.async_stop()
         for unsub in (self._unsub_states, self._unsub_pause):
             if unsub:
@@ -133,6 +147,8 @@ class AlertEngine:
             "history": self.history,
             "last_mode": self._last_mode,
             "routines": self.routines.config,
+            "alerted": self.watch.alerted,
+            "lighting": self.lighting.data(),
         }
 
     @callback
@@ -140,6 +156,25 @@ class AlertEngine:
         """Save soon and refresh the screens."""
         self._store.async_delay_save(self._data, 1)
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    @callback
+    def save(self) -> None:
+        """Save soon and refresh the screens."""
+        self._changed()
+
+    @property
+    def detections(self) -> list[str]:
+        """List the detections of all the cameras."""
+        return list(self._detections)
+
+    def sees(self, device_id: str, kinds: list[str]) -> bool:
+        """Tell whether a camera sees one of these things right now."""
+        return any(
+            entry.device_id == device_id
+            and self.kind(entry) in kinds
+            and self.hass.states.is_state(entity_id, STATE_ON)
+            for entity_id, entry in self._detections.items()
+        )
 
     @callback
     def _registry_changed(self, event: Event) -> None:
@@ -333,8 +368,14 @@ class AlertEngine:
     @callback
     def _phone_action(self, event: Event) -> None:
         """Handle the button of a notification."""
-        if event.data.get("action") == ACTION_PAUSE:
+        action = str(event.data.get("action"))
+        if action == ACTION_PAUSE:
             self.pause(60)
+        for prefix in (ACTION_STOP, ACTION_FALSE):
+            if action.startswith(prefix):
+                self.routines.phone_action(
+                    action.removeprefix(prefix), prefix == ACTION_FALSE
+                )
 
     # ---------- Settings ----------
 
@@ -356,6 +397,17 @@ class AlertEngine:
         """Change a camera."""
         self.cameras[device_id] = {**self.cameras.get(device_id, {}), **changes}
         self._changed()
+
+    @callback
+    def update_lighting(self, device_id: str, changes: dict[str, Any]) -> None:
+        """Change the lights of a camera."""
+        self.lighting.update(device_id, changes)
+        self._changed()
+
+    @callback
+    def test_lighting(self, device_id: str) -> None:
+        """Try the lights of a camera."""
+        self.lighting.test(device_id)
 
     @callback
     def update_rule(self, detection_id: str, changes: dict[str, Any]) -> None:
@@ -380,7 +432,12 @@ class AlertEngine:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     async def log_alarm(
-        self, message: str, level: str, title: str = "Alarme"
+        self,
+        message: str,
+        level: str,
+        title: str = "Alarme",
+        actions: list[dict[str, Any]] | None = None,
+        source: str | None = None,
     ) -> None:
         """Write an alarm event in the journal, and notify unless the level is off."""
         item = {
@@ -402,7 +459,101 @@ class AlertEngine:
                 message,
                 tag=f"{DOMAIN}_alarm_{item['id']}",
                 alarm=True,
+                actions=actions,
+                source=source,
             )
+        self._changed()
+
+    def alarm_actions(
+        self, alert_id: str, source: str | None, *, false_alarm: bool = True
+    ) -> list[dict[str, Any]]:
+        """Return the buttons of an alert that makes noise."""
+        actions: list[dict[str, Any]] = [
+            {
+                "action": f"{ACTION_STOP}{alert_id}",
+                "title": "Couper la sirène",
+                "icon": "sfsymbols:bell.slash",
+                # The phone must be unlocked: an intruder may hold it.
+                "authenticationRequired": false_alarm,
+            }
+        ]
+        if false_alarm:
+            see = {
+                "action": "URI",
+                "title": "Voir la caméra" if source else "Voir les caméras",
+                "uri": link(source),
+                "icon": "sfsymbols:video",
+            }
+            actions.insert(0, see)
+            actions.append(
+                {
+                    "action": f"{ACTION_FALSE}{alert_id}",
+                    "title": "Fausse alerte",
+                    "icon": "sfsymbols:checkmark.shield",
+                    "authenticationRequired": True,
+                    "destructive": True,
+                }
+            )
+        return actions
+
+    def likely_camera(self) -> str | None:
+        """Return the camera that saw something last, or the only one."""
+        limit = dt_util.utcnow() - SEEN_LATELY
+        seen = [
+            (moment, device_id)
+            for device_id, moment in self._last_seen.items()
+            if moment > limit and self.camera(device_id)["enabled"]
+        ]
+        if seen:
+            return self.photo_entity(max(seen)[1])
+        cameras = {entry.device_id for entry in self._detections.values()}
+        return self.photo_entity(cameras.pop()) if len(cameras) == 1 else None
+
+    async def alarm_photos(
+        self, alert_id: str, level: str, first: asyncio.Task[Any], message: str
+    ) -> None:
+        """Send a picture of each camera, after the alert itself."""
+
+        async def send(device_id: str) -> None:
+            photo_id = uuid4().hex
+            await self._take_photo(device_id, photo_id)
+            # The alert goes first; the pictures are taken in the meantime.
+            await asyncio.wait({first})
+            taken = photo_id in self.images
+            name = self.camera_name(device_id)
+            now = dt_util.now()
+            item = {
+                "id": photo_id,
+                "time": now.isoformat(),
+                "camera": name,
+                "message": message if taken else f"{message} : pas d'image",
+                "level": level if taken else "off",
+                "mode": self.mode,
+                "sent": 0,
+                "errors": [],
+            }
+            self.history = [item, *self.history][:HISTORY_SIZE]
+            if taken:
+                source = self.photo_entity(device_id)
+                item["sent"], item["errors"] = await self.notify(
+                    level,
+                    name,
+                    f"{message} à {now:%H:%M}",
+                    tag=f"{DOMAIN}_alarm_{photo_id}",
+                    image=self.image_url(photo_id),
+                    source=source,
+                    alarm=True,
+                    actions=self.alarm_actions(alert_id, source),
+                )
+
+        cameras = {entry.device_id for entry in self._detections.values()}
+        await asyncio.gather(
+            *(
+                send(device_id)
+                for device_id in cameras
+                if self.camera(device_id)["enabled"] and self.camera(device_id)["photo"]
+            )
+        )
         self._changed()
 
     @callback
@@ -436,6 +587,7 @@ class AlertEngine:
                         }
                         for e in self.photo_entities(device_id)
                     ],
+                    "lighting": self.lighting.camera(device_id),
                     "detections": [],
                 }
             cameras[device_id]["detections"].append(
@@ -462,6 +614,8 @@ class AlertEngine:
             "phones": self.all_phones(),
             "paused": self.paused,
             "routines": self.routines.snapshot(),
+            "devices": self.watch.devices(),
+            "light_automations": self.lighting.automations(),
             "paused_until": self.paused_until if self.paused else None,
             "history": [
                 {**item, "image": self.image_url(item["id"])} for item in self.history
@@ -483,7 +637,12 @@ class AlertEngine:
         if new is None or old is None or new.state != STATE_ON or old.state == STATE_ON:
             return
         entry = self._detections.get(entity_id)
-        if entry is None or self.paused:
+        if entry is None:
+            return
+        self._last_seen[entry.device_id] = dt_util.utcnow()
+        # The lights do not depend on the notifications.
+        self.lighting.detected(entry)
+        if self.paused:
             return
         camera = self.camera(entry.device_id)
         rule = self.rule(entry)
@@ -585,6 +744,7 @@ class AlertEngine:
         image: str | None = None,
         source: str | None = None,
         alarm: bool = False,
+        actions: list[dict[str, Any]] | None = None,
     ) -> tuple[int, list[str]]:
         """Send to the chosen phones; return how many got it and the failures."""
         phones = [phone for phone in self.all_phones() if phone["selected"]]
@@ -600,7 +760,9 @@ class AlertEngine:
                 {
                     "title": title,
                     "message": message,
-                    "data": payload(level, phone["apple"], tag, image, source, alarm),
+                    "data": payload(
+                        level, phone["apple"], tag, image, source, alarm, actions
+                    ),
                 },
                 blocking=True,
             )
@@ -616,6 +778,11 @@ class AlertEngine:
         return len(phones) - len(errors), errors
 
 
+def link(source: str | None) -> str:
+    """Return where a notification leads: to a camera or to the page."""
+    return f"/?more-info-entity-id={source}" if source else f"/{PANEL_PATH}"
+
+
 def payload(
     level: str,
     apple: bool,
@@ -623,13 +790,15 @@ def payload(
     image: str | None,
     source: str | None,
     alarm: bool = False,
+    actions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Return the options of the notification for iPhone or Android."""
-    url = f"/?more-info-entity-id={source}" if source else f"/{PANEL_PATH}"
+    url = link(source)
     data: dict[str, Any] = {
         "tag": tag,
         "group": DOMAIN,
-        "actions": [{"action": "URI", "title": "Réglages", "uri": f"/{PANEL_PATH}"}],
+        "actions": actions
+        or [{"action": "URI", "title": "Réglages", "uri": f"/{PANEL_PATH}"}],
     }
     if level != "critical" and not alarm:
         # Not on a critical alert, where a tap by mistake would silence an intrusion.

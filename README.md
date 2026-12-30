@@ -14,9 +14,11 @@ Chaque bloc s'active séparément. Tout est éteint au départ.
 | Arrivée | Désactive l'alarme quand un habitant rentre, et met chaque volet à la position choisie, par exemple seulement s'il fait jour. S'il fait nuit, allume les lumières choisies |
 | Nuit | À l'heure choisie, active l'alarme et ferme les volets, sauf si une pièce est encore occupée |
 | Matin | Au premier mouvement, désactive l'alarme, ouvre les volets, allume tes appareils et lance une radio |
-| Déclenchement | Quand l'alarme sonne : sirènes, lumières, clignotement, boutons et notification |
+| Déclenchement | Quand l'alarme sonne : sirènes, lumières, clignotement, boutons, notification et une photo de chaque caméra |
 
 Si l'alarme refuse de s'activer ou de se désactiver, tu reçois une notification critique. Avec Alarmo, elle nomme la porte restée ouverte.
+
+La notification d'une intrusion a trois boutons : **Voir la caméra**, **Couper la sirène** et **Fausse alerte**, qui désactive l'alarme. Les deux derniers demandent de déverrouiller l'iPhone, et ne marchent que pour l'alerte en cours. Le bouton **Essayer la notification et les photos** montre le résultat sans toucher à l'alarme.
 
 L'onglet montre aussi tes automatisations qui utilisent déjà l'alarme, pour couper celles que tu remplaces.
 
@@ -53,6 +55,16 @@ Le bouton **Tester** de chaque caméra envoie tout de suite une notification nor
 | Discrète | Arrive sans bruit |
 | Normale | Sonne comme une notification classique |
 | Critique | Sonne même en silencieux. Sur Android, elle utilise le volume des alarmes |
+
+## Éclairage
+
+Pour chaque caméra, choisis les lumières à allumer quand elle voit quelqu'un, la durée, et le moment : la nuit, à certaines heures ou toujours. Elles restent allumées tant que quelqu'un est vu. Une lumière déjà allumée n'est jamais éteinte, et rien ne change si les sirènes ou le clignotement s'en servent.
+
+## Appareils
+
+Une notification te prévient quand une pile est faible, ou quand un détecteur, une sirène ou une caméra ne répond plus depuis 30 minutes. Les appareils sont trouvés tout seuls, et chacun peut être ignoré. Avec Zigbee2MQTT, active l'option **Disponibilité** : sans elle, Home Assistant ne sait pas qu'un appareil ne répond plus.
+
+## Journal
 
 L'onglet **Journal** montre les 50 derniers événements. Les alertes des caméras peuvent être mises en pause.
 

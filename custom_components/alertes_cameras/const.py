@@ -4,6 +4,9 @@ DOMAIN = "alertes_cameras"
 PANEL_PATH = "alertes-cameras"
 SIGNAL_UPDATE = f"{DOMAIN}_update"
 ACTION_PAUSE = "ALERTES_CAMERAS_PAUSE_1H"
+# Followed by the id of the alert, so that an old notification does nothing.
+ACTION_STOP = "ALERTES_CAMERAS_STOP_"
+ACTION_FALSE = "ALERTES_CAMERAS_FALSE_"
 
 # Levels, from the weakest to the strongest.
 LEVELS = ["off", "silent", "normal", "critical"]

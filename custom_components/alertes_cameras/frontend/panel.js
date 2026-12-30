@@ -22,7 +22,7 @@ const ICONS = {
 const DAYS = [["L", "Lundi"], ["M", "Mardi"], ["M", "Mercredi"], ["J", "Jeudi"], ["V", "Vendredi"], ["S", "Samedi"], ["D", "Dimanche"]];
 const PAUSES = [["30 min", 30], ["1 h", 60], ["8 h", 480], ["Sans limite", null]];
 const COOLDOWNS = [[0, "Aucun délai"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"], [60, "1 h"]];
-const TABS = [["cameras", "Caméras"], ["alarm", "Alarme"], ["smoke", "Fumée"], ["presence", "Présence"], ["history", "Journal"], ["settings", "Réglages"]];
+const TABS = [["cameras", "Caméras"], ["lights", "Éclairage"], ["alarm", "Alarme"], ["smoke", "Fumée"], ["presence", "Présence"], ["devices", "Appareils"], ["history", "Journal"], ["settings", "Réglages"]];
 const DEVICES = ["light", "switch", "siren", "remote", "media_player", "fan", "input_boolean", "scene", "script"];
 const TYPES = {
   light: "lumière", switch: "prise ou interrupteur", siren: "sirène", remote: "télécommande", media_player: "lecteur", fan: "ventilateur",
@@ -296,11 +296,18 @@ class AlertesCamerasPanel extends HTMLElement {
 
   _warnings(data) {
     const list = [];
-    const go = (text, label) => h("div.card.pad.warn.row", {}, h("div.grow", {}, text),
-      label && h("button.chip", { "data-key": "go", onclick: () => { this._tab = "settings"; this._render(); } }, label));
+    const go = (text, label, tab = "settings") => h("div.card.pad.warn.row", {}, h("div.grow", {}, text),
+      label && this._tab !== tab && h("button.chip", { "data-key": `go${tab}`, onclick: () => { this._tab = tab; this._render(); } }, label));
     if (this._locked) list.push(go("Seul un administrateur de Home Assistant peut changer ces réglages."));
     if (!data.phones.some((p) => p.selected)) list.push(go("Aucun téléphone choisi : aucune alerte ne sera envoyée.", "Choisir"));
     if (!data.alarm_available) list.push(go("L'alarme ne répond pas. Les alertes suivent son dernier état connu, ou le niveau le plus fort s'il est inconnu.", "Voir"));
+    if (data.routines.watch.enabled) {
+      const bad = data.devices.filter((d) => d.watched);
+      const names = (list) => (list.length > 4 ? `${list.length} appareils` : list.map((d) => d.name).join(", "));
+      const lost = bad.filter((d) => d.long), low = bad.filter((d) => d.low);
+      const text = [lost.length && `Ne répond plus : ${names(lost)}.`, low.length && `Pile faible : ${names(low)}.`].filter(Boolean).join(" ");
+      if (text) list.push(go(text, "Voir", "devices"));
+    }
     return list;
   }
 
@@ -597,7 +604,11 @@ class AlertesCamerasPanel extends HTMLElement {
           this._level("morning"), h("div.full", {}, this._try("morning", "Essayer les volets, lampes et radio"))] },
       { id: "siren", image: "mdi:alarm-light", title: "Déclenchement",
         summary: join(count(r.siren.turn_on.length, "appareil", "appareils"), count(r.siren.blink.length, "lumière qui clignote", "lumières qui clignotent"), count(r.siren.buttons.length, "bouton", "boutons")) || "Quand l'alarme sonne", form: () => [
-          this._noise("siren"), this._level("siren"), h("div.full", {}, this._try("siren", "Essayer pendant 10 secondes"))] },
+          this._noise("siren"), this._level("siren"),
+          this._group(this._check("siren", "photos", "Envoyer une photo de chaque caméra"),
+            h("div.muted", {}, "Sauf les caméras dont les alertes ou la photo sont coupées dans l'onglet Caméras."),
+            h("div.muted", {}, "La notification a trois boutons : « Voir la caméra », « Couper la sirène » et « Fausse alerte », qui désactive l'alarme. Les deux derniers demandent de déverrouiller le téléphone.")),
+          h("div.full.row", {}, this._try("siren", "Essayer la sirène 10 secondes"), this._try("alert", "Essayer la notification et les photos"))] },
     ];
     /* Beside the list there is always something to show; on a phone the list comes first. */
     const chosen = this._chosen ?? (this._narrow ? "" : "common");
@@ -608,10 +619,7 @@ class AlertesCamerasPanel extends HTMLElement {
         h("div.muted", {}, active ? "Coupe celles qu'un bloc remplace, sinon les deux agiront. Elles ne sont pas supprimées."
           : others.length > 1 ? "Elles sont toutes coupées : c'est l'appli qui gère l'alarme." : "Elle est coupée : c'est l'appli qui gère l'alarme.")),
       !active && h("button.chip", { "data-key": "olds", onclick: () => { this._olds = !this._olds; this._render(); } }, this._olds ? "Masquer" : "Voir")),
-      show && h("div.olds", {}, others.map((a) => h("div.row", { style: "flex-wrap:nowrap" },
-        this._switch(`au${a.entity_id}`, this._hass.states[a.entity_id]?.state === "on", a.name,
-          (v) => this._hass.callService("automation", v ? "turn_on" : "turn_off", { entity_id: a.entity_id }).catch((e) => this._toast(`Erreur : ${e.message}`))),
-        h("span.grow", {}, a.name)))));
+      show && this._olds_list(others));
     const split = h(this._narrow ? "div.split" : "div.split.wide", {}, steps.map((step) => this._step(step, chosen)));
     return (active ? [olds, split] : [split, olds]).filter(Boolean);
   }
@@ -719,6 +727,97 @@ class AlertesCamerasPanel extends HTMLElement {
     return [this._child ? h("slot") : h("p.muted", {}, "Chargement…")];
   }
 
+  _olds_list(list) {
+    this._shown.push(...list.map((a) => a.entity_id));
+    return h("div.olds", {}, list.map((a) => h("div.row", { style: "flex-wrap:nowrap" },
+      this._switch(`au${a.entity_id}`, this._hass.states[a.entity_id]?.state === "on", a.name,
+        (v) => this._hass.callService("automation", v ? "turn_on" : "turn_off", { entity_id: a.entity_id }).catch((e) => this._toast(`Erreur : ${e.message}`))),
+      h("span.grow", {}, a.name))));
+  }
+
+  /* ---------- Lights of the cameras ---------- */
+
+  _lights(data) {
+    if (!data.cameras.length) return this._cameras(data);
+    const others = data.light_automations;
+    this._shown.push(...others.map((a) => a.entity_id));
+    const active = others.some((a) => this._hass.states[a.entity_id]?.state === "on");
+    return [
+      active && h("div.card.pad.warn", { style: "display:grid;gap:12px" }, h("div", {}, h("h2", {}, "Tes anciennes automatisations"),
+        h("div.muted", {}, "Coupe celles que cette page remplace, sinon les deux agiront. Elles ne sont pas supprimées.")), this._olds_list(others)),
+      h("div.muted", {}, "Quand une caméra voit quelqu'un, ses lumières s'allument, puis s'éteignent. Une lumière déjà allumée n'est jamais éteinte. Pendant une alerte, ce sont les sirènes et le clignotement qui commandent."),
+      h("div.cameras.blocks", {}, data.cameras.map((camera) => this._lit(camera)))].filter(Boolean);
+  }
+
+  _lit(camera) {
+    const c = camera.lighting;
+    const set = (changes) => this._call("lighting", { camera: camera.id, changes });
+    const id = camera.id;
+    const card = h("div.card", {}, h("div.pad.row", { style: "flex-wrap:nowrap" }, icon("mdi:outdoor-lamp"),
+      h("div.grow", {}, h("h2", {}, camera.name), h("div.muted", {}, c.enabled && c.lights.length ? `${c.lights.map((l) => this._name(l)).join(", ")}, ${c.minutes} min` : "Aucun éclairage")),
+      this._switch(`li${id}`, c.enabled, `Éclairage de ${camera.name}`, (enabled) => set({ enabled }))));
+    if (!c.enabled) return card;
+    this._shown.push(...c.lights);
+    const options = Object.keys(this._hass.states).filter((e) => /^(light|switch|input_boolean)\./.test(e) && !c.lights.includes(e))
+      .map((e) => [e, `${this._name(e)} (${TYPES[e.split(".")[0]]}) – ${e}`]).sort((a, b) => a[1].localeCompare(b[1], "fr"));
+    const kinds = [...new Map(camera.detections.map((d) => [d.kind, d.name]))];
+    const clock = (field, label) => {
+      const input = h("input", { type: "time", value: c[field], "aria-label": label, "data-key": `li${field}${id}`, disabled: this._locked });
+      input.addEventListener("blur", () => { if (input.value && input.value !== c[field]) set({ [field]: input.value }); });
+      input.addEventListener("keydown", (ev) => { if (ev.key === "Enter") input.blur(); });
+      return input;
+    };
+    const minutes = [1, 2, 3, 5, 10, 15, 20, 30, 60];
+    if (!minutes.includes(c.minutes)) minutes.push(c.minutes);
+    card.append(h("div", { style: "padding:0 16px 16px;display:grid;gap:16px" },
+      h("div.field", {}, h("div.label", {}, "Lumières à allumer"), !c.lights.length && h("div.bad", {}, "Choisis au moins une lumière."),
+        h("div.picked", {}, c.lights.map((l) => {
+          const state = this._hass.states[l]?.state;
+          const gone = !state || state === "unavailable";
+          return h(gone ? "span.gone" : "span", {}, this._name(l), gone && " (ne répond pas)", h("button", {
+            "aria-label": `Retirer ${this._name(l)}`, "data-key": `lix${id}${l}`, disabled: this._locked, onclick: () => set({ lights: c.lights.filter((x) => x !== l) }),
+          }, icon("mdi:close")));
+        }), this._add(`lia${id}`, `lumière de ${camera.name}`, options, (l) => set({ lights: [...c.lights, l] })))),
+      h("div.field", {}, h("div.label", {}, "Quand la caméra détecte"), !kinds.some(([k]) => c.kinds.includes(k)) && h("div.bad", {}, "Choisis au moins une détection."),
+        h("div.row", { style: "gap:8px" }, kinds.map(([kind, name]) => h(c.kinds.includes(kind) ? "button.chip.main" : "button.chip", {
+          "aria-pressed": String(c.kinds.includes(kind)), "data-key": `lik${id}${kind}`, disabled: this._locked,
+          onclick: () => set({ kinds: c.kinds.includes(kind) ? c.kinds.filter((x) => x !== kind) : [...c.kinds, kind] }),
+        }, name)))),
+      h("div.field", {}, h("div.label", {}, "Éteindre après"), h("div.row", {},
+        this._select(`lim${id}`, "Éteindre après", minutes.sort((a, b) => a - b).map((m) => [m, m === 60 ? "1 h" : `${m} min`]), c.minutes, (v) => set({ minutes: Number(v) })),
+        h("span.muted", {}, "sans personne"))),
+      h("div.field", {}, h("div.label", {}, "Moment"),
+        this._select(`liw${id}`, "Moment", [["night", "La nuit, du coucher au lever du soleil"], ["hours", "Seulement à certaines heures"], ["always", "Jour et nuit"]], c.when, (when) => set({ when })),
+        c.when === "hours" && h("div.row", {}, "Entre", clock("start", "Début"), "et", clock("end", "Fin"))),
+      h("button.chip", { style: "justify-self:start", "data-key": `lit${id}`, "aria-label": `Essayer les lumières de ${camera.name}`, disabled: this._locked || !c.lights.length,
+        onclick: () => this._call("test_lighting", { camera: id }).then((r) => r !== undefined && this._toast("Allumées pendant 10 secondes, sauf celles qui l'étaient déjà")) }, "Essayer 10 secondes")));
+    return card;
+  }
+
+  /* ---------- Batteries and lost devices ---------- */
+
+  _devices(data) {
+    const w = data.routines.watch;
+    const kinds = { camera: "mdi:cctv", smoke: "mdi:smoke-detector-variant", siren: "mdi:bullhorn", detector: "mdi:motion-sensor" };
+    const since = (d) => (d.since ? `Ne répond pas depuis le ${this._time(d.since, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "N'existe plus dans Home Assistant");
+    const rows = data.devices.map((d) => {
+      const bad = d.watched && (d.lost || d.low);
+      return h("div.item", {}, icon(kinds[d.kind]),
+        h("div.grow", { style: "overflow-wrap:anywhere" }, d.name,
+          h(bad ? "div.bad" : "div.muted", {}, [d.lost ? since(d) : "Répond", d.battery !== null ? `pile à ${d.battery} %` : d.low && "pile faible"].filter(Boolean).join(", "))),
+        this._switch(`wa${d.id}`, d.watched, `Surveiller ${d.name}`, (on) => this._set("watch", { ignored: on ? w.ignored.filter((x) => x !== d.id) : [...w.ignored, d.id] })));
+    });
+    return [h("div.card.full", {}, h("div.pad.row", { style: "flex-wrap:nowrap;padding-bottom:12px" }, icon("mdi:battery-alert-variant-outline"),
+      h("div.grow", {}, h("h2", {}, "Surveillance des appareils"), h("div.muted", {}, "Te prévient quand une pile est faible ou quand un détecteur, une sirène ou une caméra ne répond plus.")),
+      this._switch("enwatch", w.enabled, "Surveillance des appareils", (enabled) => this._set("watch", { enabled }))),
+    w.enabled && h("div.form", {},
+      this._choice("watch", "battery", "Pile faible à partir de", [10, 15, 20, 30, 40].map((v) => [v, `${v} %`])),
+      this._choice("watch", "delay", "Ne répond plus depuis", [[5, "5 min"], [15, "15 min"], [30, "30 min"], [60, "1 h"], [180, "3 h"], [720, "12 h"]]),
+      this._level("watch"),
+      h("div.muted.full", {}, "Avec Zigbee2MQTT, un appareil n'est vu en panne que si l'option « Disponibilité » y est activée."))),
+    w.enabled && (rows.length ? h("div.card.journal", {}, rows) : h("div.card.pad.muted", {}, "Aucun détecteur ni caméra trouvé."))].filter(Boolean);
+  }
+
   /* ---------- History ---------- */
 
   _history(data) {
@@ -728,7 +827,7 @@ class AlertesCamerasPanel extends HTMLElement {
     return [h("div.card.journal", {}, data.history.map((item) => h("div.item", {},
       item.image
         ? h("a.shot", { href: item.image, target: "_blank", rel: "noopener" }, h("img", { src: item.image, alt: `Photo de ${item.camera}`, loading: "lazy" }))
-        : h("div.shot", {}, icon(item.alarm ? (item.camera === "Fumée" ? "mdi:smoke-detector-variant-alert" : "mdi:shield-home") : "mdi:image-off-outline")),
+        : h("div.shot", {}, icon(item.alarm ? ({ "Fumée": "mdi:smoke-detector-variant-alert", Appareils: "mdi:battery-alert-variant-outline" }[item.camera] || "mdi:shield-home") : "mdi:image-off-outline")),
       h("div.grow", {}, h("div", {}, item.message), h("div.muted", {}, `${item.camera}, ${this._time(item.time, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`),
         h("div.badges", {}, item.level !== "off" && h("i", {}, h(`span.dot.${item.level}`), LEVELS[item.level].name),
           MODES[item.mode] && item.mode !== "always" && h("i", {}, `Alarme : ${MODES[item.mode][0].toLowerCase()}`)),
