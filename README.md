@@ -11,7 +11,7 @@ Chaque bloc s'active séparément. Tout est éteint au départ.
 | Bloc | Ce qu'il fait |
 |---|---|
 | Départ | Active le mode Absent quand tous les habitants sont partis |
-| Arrivée | Désactive l'alarme quand un habitant rentre |
+| Arrivée | Désactive l'alarme quand un habitant rentre, et met chaque volet à la position choisie, par exemple seulement s'il fait jour |
 | Nuit | À l'heure choisie, active l'alarme et ferme les volets, sauf si une pièce est encore occupée |
 | Matin | Au premier mouvement, désactive l'alarme, ouvre les volets, allume tes appareils et lance une radio |
 | Déclenchement | Quand l'alarme sonne : sirènes, lumières, clignotement, boutons et notification |

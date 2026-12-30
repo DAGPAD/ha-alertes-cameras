@@ -53,7 +53,16 @@ INVALID = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
 DEFAULTS: dict[str, dict[str, Any]] = {
     "common": {"people": [], "code": None},
     "departure": {"enabled": False, "delay": 2, "notify": "silent"},
-    "arrival": {"enabled": False, "notify": "silent"},
+    "arrival": {
+        "enabled": False,
+        "notify": "silent",
+        # Each cover has its own position, from 0 (closed) to 100 (open).
+        "covers": {},
+        # always, day (while the sun is up) or hours.
+        "covers_when": "day",
+        "start": "08:00",
+        "end": "21:00",
+    },
     "night": {
         "enabled": False,
         "time": "23:00",
@@ -103,6 +112,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
 CHECK_AFTER = 10
 WAIT_HOURS = 3
 QUIET = timedelta(minutes=5)
+# A shorter absence is probably a location error.
+REAL_ABSENCE = timedelta(minutes=5)
 PRESS_INTERVAL = 5
 TEST_SECONDS = 10
 
@@ -116,6 +127,7 @@ class AlarmRoutines:
         self.hass: HomeAssistant = engine.hass
         self.config: dict[str, dict[str, Any]] = deepcopy(DEFAULTS)
         self._home: dict[str, bool] = {}
+        self._empty_since: datetime | None = None
         self._unsubs: list[CALLBACK_TYPE] = []
         self._leave: CALLBACK_TYPE | None = None
         self._waiting: CALLBACK_TYPE | None = None
@@ -365,11 +377,22 @@ class AlarmRoutines:
     def _person_moved(self, event: Event) -> None:
         """React when someone leaves or comes back."""
         entity_id = event.data["entity_id"]
+        was_empty = self._nobody_home()
         before, after = self._read_person(entity_id)
         if before is None or before == after:
             return
         if after:
             self._cancel_leave()
+            since, self._empty_since = self._empty_since, None
+            # Unknown after a restart: the house was already empty.
+            long_enough = since is None or dt_util.utcnow() - since >= REAL_ABSENCE
+            if (
+                self.config["arrival"]["enabled"]
+                and was_empty
+                and long_enough
+                and self._arrival_covers_allowed()
+            ):
+                self._run(self._arrival_covers())
             if self.config["arrival"]["enabled"] and self.state != DISARMED:
                 name = self._name(entity_id)
                 self._run(
@@ -378,6 +401,8 @@ class AlarmRoutines:
                     )
                 )
             return
+        if self._nobody_home():
+            self._empty_since = dt_util.utcnow()
         if self.config["departure"]["enabled"] and self._nobody_home():
             self._cancel_leave()
             delay = self.config["departure"]["delay"]
@@ -391,6 +416,23 @@ class AlarmRoutines:
                 self._everyone_left()
 
             self._leave = async_call_later(self.hass, delay * 60, left)
+
+    def _arrival_covers_allowed(self) -> bool:
+        """Tell whether the covers may move at this time."""
+        arrival = self.config["arrival"]
+        if arrival["covers_when"] == "day":
+            return self.hass.states.is_state("sun.sun", "above_horizon")
+        if arrival["covers_when"] == "hours":
+            schedule = {**arrival, "enabled": True, "days": EVERY_DAY}
+            return in_schedule(schedule, dt_util.now())
+        return True
+
+    async def _arrival_covers(self) -> None:
+        """Put each cover at its own position."""
+        covers = self.config["arrival"]["covers"]
+        await asyncio.gather(
+            *(self._move_cover(cover, place) for cover, place in covers.items())
+        )
 
     @callback
     def _everyone_left(self) -> None:
@@ -515,7 +557,7 @@ class AlarmRoutines:
         """Open the house."""
         morning = self.config["morning"]
         await asyncio.gather(
-            self._open_covers(morning["covers"], morning["position"]),
+            *(self._move_cover(c, morning["position"]) for c in morning["covers"]),
             self._each("homeassistant", "turn_on", morning["turn_on"]),
         )
         media = morning["media"]
@@ -529,18 +571,16 @@ class AlarmRoutines:
                 media_content_type=media["type"],
             )
 
-    async def _open_covers(self, covers: list[str], position: int) -> None:
-        """Open to a position, or fully when the cover has no position."""
-
-        async def move(cover: str) -> None:
-            state = self.hass.states.get(cover)
-            features = (state and state.attributes.get("supported_features")) or 0
-            if position < 100 and int(features) & 4:
-                await self._call("cover", "set_cover_position", cover, position=position)
-            else:
-                await self._call("cover", "open_cover", cover)
-
-        await asyncio.gather(*(move(cover) for cover in covers))
+    async def _move_cover(self, cover: str, position: int) -> None:
+        """Go to a position; without that feature, only open or close."""
+        state = self.hass.states.get(cover)
+        features = (state and state.attributes.get("supported_features")) or 0
+        if position == 0:
+            await self._call("cover", "close_cover", cover)
+        elif position < 100 and int(features) & 4:
+            await self._call("cover", "set_cover_position", cover, position=position)
+        else:
+            await self._call("cover", "open_cover", cover)
 
     # ---------- Siren and smoke ----------
 
@@ -659,6 +699,9 @@ class AlarmRoutines:
         """Try the actions of a block, without touching the alarm."""
         if block == "morning":
             self._run(self._morning_actions())
+            return
+        if block == "arrival":
+            self._run(self._arrival_covers())
             return
         if block in self._signals:
             return

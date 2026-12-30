@@ -329,3 +329,51 @@ async def test_settings_of_version_1_are_kept(hass, house, hass_storage):
     await engine.async_load()
     assert engine.cameras == {"x": {"enabled": False}} and engine.phones
     assert not engine.routines.config["smoke"]["enabled"]
+
+
+async def test_arrival_covers(hass, house, calls, freezer):
+    position = async_mock_service(hass, "cover", "set_cover_position")
+    opened = async_mock_service(hass, "cover", "open_cover")
+    closed = async_mock_service(hass, "cover", "close_cover")
+    for cover, features in (("a", 15), ("b", 3), ("c", 15)):
+        hass.states.async_set(f"cover.{cover}", "open", {"supported_features": features})
+    hass.states.async_set(ME, "home")
+    hass.states.async_set(OTHER, "not_home")
+    engine = house.engine
+    engine.update_routine("common", {"people": [ME, OTHER]})
+    covers = {"cover.a": 60, "cover.b": 100, "cover.c": 0}
+    engine.update_routine("arrival", {"enabled": True, "covers": covers})
+
+    async def trip(seconds, person=ME):
+        hass.states.async_set(person, "not_home")
+        await wait(hass, freezer, seconds)
+        hass.states.async_set(person, "home")
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    # At night, only the alarm is handled.
+    hass.states.async_set("sun.sun", "below_horizon")
+    set_alarm(hass, "armed_away")
+    await trip(600)
+    assert names(calls) == ["alarm_disarm"] and not position
+    # A location error does not move anything.
+    hass.states.async_set("sun.sun", "above_horizon")
+    await trip(60)
+    assert not position
+    # The covers move even if the alarm was not armed.
+    await trip(600)
+    assert position[0].data["position"] == 60
+    assert opened[0].data["entity_id"] == "cover.b"
+    assert closed[0].data["entity_id"] == "cover.c"
+    # Someone was already there.
+    await trip(600, OTHER)
+    assert len(position) == 1
+    hass.states.async_set(OTHER, "not_home")
+
+    freezer.move_to("2026-12-30 21:00:00+00:00")
+    await hass.config.async_set_time_zone("Europe/Paris")
+    engine.update_routine("arrival", {"covers_when": "hours"})
+    await trip(600)
+    assert len(position) == 1
+    engine.update_routine("arrival", {"covers_when": "always"})
+    await trip(600)
+    assert len(position) == 2

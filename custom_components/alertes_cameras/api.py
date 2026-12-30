@@ -40,7 +40,17 @@ ROUTINES = {
     "departure": vol.Schema(
         {**NOTIFY, vol.Optional("delay"): vol.All(int, vol.Range(0, 60))}
     ),
-    "arrival": vol.Schema(NOTIFY),
+    "arrival": vol.Schema(
+        {
+            **NOTIFY,
+            vol.Optional("covers"): {
+                vol.Match(r"^cover\.\w+$"): vol.All(int, vol.Range(0, 100))
+            },
+            vol.Optional("covers_when"): vol.In(["always", "day", "hours"]),
+            vol.Optional("start"): TIME,
+            vol.Optional("end"): TIME,
+        }
+    ),
     "night": vol.Schema(
         {
             **NOTIFY,
@@ -291,7 +301,7 @@ def routine(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/test_routine",
-        vol.Required("block"): vol.In(["morning", "siren", "smoke"]),
+        vol.Required("block"): vol.In(["arrival", "morning", "siren", "smoke"]),
     }
 )
 @websocket_api.require_admin

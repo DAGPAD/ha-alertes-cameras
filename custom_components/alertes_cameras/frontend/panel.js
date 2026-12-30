@@ -543,7 +543,8 @@ class AlertesCamerasPanel extends HTMLElement {
         this._block("departure", "mdi:exit-run", "Départ", `Active le mode Absent quand tout le monde est parti${r.departure.delay ? ` depuis ${r.departure.delay} min` : ""}.`, nobody,
           this._choice("departure", "delay", "Attendre avant d'activer", [[0, "Tout de suite"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [15, "15 min"]]),
           this._level("departure")),
-        this._block("arrival", "mdi:home-import-outline", "Arrivée", "Désactive l'alarme quand quelqu'un rentre.", nobody, this._level("arrival")),
+        this._block("arrival", "mdi:home-import-outline", "Arrivée", `Désactive l'alarme quand quelqu'un rentre${Object.keys(r.arrival.covers).length ? `, et règle ${count(Object.keys(r.arrival.covers).length, "volet", "volets")}` : ""}.`, nobody,
+          this._arrivalCovers(r.arrival), this._level("arrival")),
         this._block("night", "mdi:weather-night", "Nuit", `À ${r.night.time}, active le mode ${MODES[r.night.mode][0]}${r.night.covers.length ? ` et ferme ${count(r.night.covers.length, "volet", "volets")}` : ""}.`,
           !r.night.days.length && "Aucun jour coché.",
           h("div.row", {}, "À", this._clock("night", "time", "Heure"), this._days("night")),
@@ -567,6 +568,33 @@ class AlertesCamerasPanel extends HTMLElement {
         this._block("siren", "mdi:alarm-light", "Déclenchement", join(count(r.siren.turn_on.length, "appareil", "appareils"), count(r.siren.blink.length, "lumière qui clignote", "lumières qui clignotent"), count(r.siren.buttons.length, "bouton", "boutons")) || "Ce qui se passe quand l'alarme sonne.",
           false, this._noise("siren"), this._level("siren"), this._try("siren", "Essayer pendant 10 secondes"))),
     ].filter(Boolean);
+  }
+
+  /* Each cover has its own position. */
+  _arrivalCovers(a) {
+    const ids = Object.keys(a.covers);
+    this._shown.push(...ids);
+    const save = (covers) => this._set("arrival", { covers });
+    const rows = ids.map((id) => {
+      const state = this._hass.states[id];
+      const steps = state && !(state.attributes.supported_features & 4) ? [] : [90, 80, 70, 60, 50, 40, 30, 20, 10];
+      const options = [[100, "Ouvert"], ...steps.map((v) => [v, `Ouvert à ${v} %`]), [0, "Fermé"]];
+      return h("div.row", { style: "flex-wrap:nowrap;gap:8px" }, h("span.grow", { style: "overflow-wrap:anywhere" }, this._name(id)),
+        this._select(`acp${id}`, `Position de ${this._name(id)}`, options, a.covers[id], (v) => save({ ...a.covers, [id]: Number(v) })),
+        h("button", {
+          "aria-label": `Retirer ${this._name(id)}`, "data-key": `acx${id}`, disabled: this._locked, style: "padding:6px",
+          onclick: () => { const rest = { ...a.covers }; delete rest[id]; save(rest); },
+        }, icon("mdi:close")));
+    });
+    const others = Object.keys(this._hass.states).filter((id) => id.startsWith("cover.") && !ids.includes(id))
+      .map((id) => [id, this._name(id)]).sort((x, y) => x[1].localeCompare(y[1], "fr"));
+    const box = h("div.field", { style: "gap:10px" }, h("div.label", {}, "Volets"), rows,
+      this._select("acadd", "Ajouter : Volets", [["", others.length ? "+ Ajouter un volet…" : "Rien à ajouter"], ...others], "", (id) => id && save({ ...a.covers, [id]: 100 })));
+    if (!ids.length) return box;
+    box.append(this._choice("arrival", "covers_when", "Bouger les volets", [["day", "Seulement s'il fait jour"], ["hours", "Seulement à certaines heures"], ["always", "À toute heure"]]));
+    if (a.covers_when === "hours") box.append(h("div.row", {}, "Entre", this._clock("arrival", "start", "Début des volets"), "et", this._clock("arrival", "end", "Fin des volets")));
+    box.append(h("div.muted", {}, "Seulement si la maison était vide depuis au moins 5 minutes."), this._try("arrival", "Essayer les volets"));
+    return box;
   }
 
   _presence(s) { return ["motion", "occupancy", "presence", "moving", "door", "opening"].includes(s.attributes.device_class); }
