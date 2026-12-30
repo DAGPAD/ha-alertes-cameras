@@ -27,7 +27,7 @@ def get_engine(hass: HomeAssistant) -> AlertEngine | None:
 @callback
 def async_register(hass: HomeAssistant) -> None:
     """Register the commands and the pictures."""
-    for command in (subscribe, settings, camera, rule, copy, pause, test):
+    for command in (subscribe, settings, camera, rule, copy, pause, test, test_camera):
         websocket_api.async_register_command(hass, command)
     hass.http.register_view(ImageView)
 
@@ -172,3 +172,21 @@ async def test(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> Non
         msg["level"], "Alertes caméras", "Ceci est un essai", tag=f"{DOMAIN}_test"
     )
     connection.send_result(msg["id"], {"sent": sent, "errors": errors})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/test_camera", vol.Required("camera"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def test_camera(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
+    """Send a test notification with a picture of the camera."""
+    if (engine := get_engine(hass)) is None:
+        connection.send_error(msg["id"], "not_loaded", "Alertes caméras est arrêté")
+        return
+    try:
+        result = await engine.test_camera(msg["camera"])
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "failed", str(err))
+        return
+    connection.send_result(msg["id"], result)

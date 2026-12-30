@@ -457,15 +457,7 @@ class AlertEngine:
         name = self.camera_name(entry.device_id)
         message = MESSAGES.get(kind) or entry.name or entry.original_name or kind
         source = self.photo_entity(entry.device_id)
-        if source and self.camera(entry.device_id)["photo"]:
-            try:
-                async with asyncio.timeout(IMAGE_TIMEOUT):
-                    image = await async_get_image(self.hass, source, IMAGE_TIMEOUT)
-                self.images[alert_id] = (image.content_type, image.content)
-                while len(self.images) > IMAGES_SIZE:
-                    self.images.popitem(last=False)
-            except (HomeAssistantError, TimeoutError) as err:
-                _LOGGER.warning("No picture from %s: %s", source, err or "timeout")
+        await self._take_photo(entry.device_id, alert_id)
         item = {
             "id": alert_id,
             "time": now.isoformat(),
@@ -486,6 +478,38 @@ class AlertEngine:
             source=source,
         )
         self._changed()
+
+    async def _take_photo(self, device_id: str, alert_id: str) -> None:
+        """Keep a picture of the camera, if it is wanted and possible."""
+        source = self.photo_entity(device_id)
+        if not source or not self.camera(device_id)["photo"]:
+            return
+        try:
+            async with asyncio.timeout(IMAGE_TIMEOUT):
+                image = await async_get_image(self.hass, source, IMAGE_TIMEOUT)
+        except (HomeAssistantError, TimeoutError) as err:
+            _LOGGER.warning("No picture from %s: %s", source, err or "timeout")
+            return
+        self.images[alert_id] = (image.content_type, image.content)
+        while len(self.images) > IMAGES_SIZE:
+            self.images.popitem(last=False)
+
+    async def test_camera(self, device_id: str) -> dict[str, Any]:
+        """Send a normal notification with a picture, whatever the settings say."""
+        if all(e.device_id != device_id for e in self._detections.values()):
+            raise HomeAssistantError("Cette caméra n'existe plus")
+        alert_id = uuid4().hex
+        await self._take_photo(device_id, alert_id)
+        image = self.image_url(alert_id)
+        sent, errors = await self.notify(
+            "normal",
+            self.camera_name(device_id),
+            f"Essai à {dt_util.now():%H:%M}",
+            tag=f"{DOMAIN}_test_{device_id}",
+            image=image,
+            source=self.photo_entity(device_id),
+        )
+        return {"sent": sent, "errors": errors, "photo": image is not None}
 
     @callback
     def image_url(self, alert_id: str) -> str | None:

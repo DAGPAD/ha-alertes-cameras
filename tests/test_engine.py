@@ -164,3 +164,20 @@ async def test_flow(hass, house):
         "alertes_cameras", context={"source": "user"}
     )
     assert result["type"] is FlowResultType.ABORT
+
+
+async def test_camera_button(hass, house):
+    """Works while disarmed and paused, and tells when there is no picture."""
+    house.engine.pause(None)
+    camera = house.engine.snapshot()["cameras"][0]["id"]
+    assert await house.engine.test_camera(camera) == {
+        "sent": 2,
+        "errors": [],
+        "photo": True,
+    }
+    data = house.calls["Google"][0].data
+    assert data["title"] == "Entrée" and "image" in data["data"]
+    house.picture.side_effect = HomeAssistantError("no answer")
+    result = await house.engine.test_camera(camera)
+    assert result["sent"] == 2 and not result["photo"]
+    assert not house.engine.history

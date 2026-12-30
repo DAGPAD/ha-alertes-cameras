@@ -13,6 +13,8 @@ Pour chaque caméra et chaque détection (personne, véhicule, animal, visiteur,
 - **Le délai** entre deux alertes. Une alerte plus forte passe toujours.
 - **La photo** jointe à la notification.
 
+Le bouton **Tester** de chaque caméra envoie tout de suite une notification normale avec la photo du moment, même si l'alarme est désactivée ou les alertes en pause.
+
 | Niveau | Sur le téléphone |
 |---|---|
 | Rien | Aucune notification |

@@ -162,7 +162,7 @@ class AlertesCamerasPanel extends HTMLElement {
     try {
       return await this._hass.callWS({ type: `alertes_cameras/${type}`, ...values });
     } catch (err) {
-      this._toast(`Non enregistré : ${err.message || err.code}`);
+      this._toast(`Erreur : ${err.message || err.code}`);
       this._render();
       return undefined;
     }
@@ -284,8 +284,12 @@ class AlertesCamerasPanel extends HTMLElement {
       foot.append(this._select(`src${camera.id}`, "Image utilisée", camera.photo_options.map((o) => [o.entity_id, o.name]), camera.photo_entity,
         (photo_entity) => change({ photo_entity })));
     }
+    foot.append(h("span.grow"), h("button.chip", {
+      "data-key": `try${camera.id}`, "aria-label": `Tester ${camera.name}`, onclick: () => this._testCamera(camera),
+      disabled: this._locked || this._testing === camera.id || !data.phones.some((p) => p.selected),
+    }, this._testing === camera.id ? "Envoi…" : "Tester"));
     if (data.cameras.length > 1) {
-      foot.append(h("span.grow"), h("button.chip", {
+      foot.append(h("button.chip", {
         "data-key": `copy${camera.id}`, disabled: this._locked,
         onclick: () => {
           if (this._copying !== camera.id) { this._copying = camera.id; this._render(); return; }
@@ -392,10 +396,22 @@ class AlertesCamerasPanel extends HTMLElement {
     ];
   }
 
-  async _test(level) {
-    const result = await this._call("test", { level });
+  _tested(result, detail = "") {
     if (!result) return;
-    this._toast(result.errors.length ? `Échec : ${result.errors.join(", ")}` : `Essai envoyé à ${result.sent} appareil${result.sent > 1 ? "s" : ""}`);
+    this._toast(result.errors.length ? `Échec : ${result.errors.join(", ")}` : `Essai envoyé à ${result.sent} appareil${result.sent > 1 ? "s" : ""}${detail}`);
+  }
+
+  async _test(level) { this._tested(await this._call("test", { level })); }
+
+  async _testCamera(camera) {
+    this._testing = camera.id;
+    this._render();
+    const result = await this._call("test_camera", { camera: camera.id });
+    this._testing = undefined;
+    this._render();
+    let detail = " avec la photo";
+    if (!result?.photo) detail = camera.photo ? ", mais la caméra n'a pas donné de photo" : ", sans photo car elle est désactivée";
+    this._tested(result, detail);
   }
 }
 
