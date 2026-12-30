@@ -31,12 +31,17 @@ const STYLE = `
   .bar { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 12px; position: sticky; top: 0; z-index: 2;
     background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff); font-size: 1.25rem; }
   .bar button { padding: 8px; display: flex; }
-  main { max-width: 760px; margin: 0 auto; padding: 16px 12px 48px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+  main { max-width: 1900px; margin: 0 auto; padding: 16px 12px 48px; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
   button, select, input { font: inherit; color: inherit; }
   button { background: none; border: 0; cursor: pointer; }
   button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
   :focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   .card { background: var(--card-background-color, #fff); border: 1px solid var(--divider-color); border-radius: 12px; overflow: hidden; }
+  main > .card:not(.status, .warn) { width: 100%; max-width: 760px; }
+  /* As many cameras side by side as the screen allows. */
+  .cameras { display: grid; gap: 12px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
+  .cameras .card { container-type: inline-size; max-width: 760px; width: 100%; }
+  .cameras h2, .det > button .grow { overflow-wrap: anywhere; }
   .pad { padding: 14px 16px; }
   .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; }
@@ -73,10 +78,16 @@ const STYLE = `
   .seg button[aria-checked=true] { font-weight: 600; background: var(--secondary-background-color); box-shadow: inset 0 -3px 0 var(--quiet); }
   .seg button.normal[aria-checked=true] { box-shadow: inset 0 -3px 0 var(--norm); }
   .seg button.critical[aria-checked=true] { background: var(--crit); color: #fff; box-shadow: none; }
-  @media (max-width: 560px) { .mode { grid-template-columns: 1fr; } }
+  @container (max-width: 520px) { .mode { grid-template-columns: 1fr; } }
+  /* Narrow column: the four levels go on two lines. */
+  @container (max-width: 285px) {
+    .seg { grid-template-columns: repeat(2, 1fr); }
+    .seg button:nth-child(3) { border-left: 0; }
+    .seg button:nth-child(n+3) { border-top: 1px solid var(--divider-color); }
+  }
   select, input[type=time] { background: var(--secondary-background-color); border: 1px solid var(--divider-color); border-radius: 8px; padding: 8px; min-height: 40px; max-width: 100%; }
-  .days { display: flex; gap: 4px; }
-  .days button { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--divider-color); font-size: .8125rem; padding: 0; }
+  .days { display: flex; gap: 4px; width: 276px; max-width: 100%; }
+  .days button { flex: 0 1 36px; min-width: 0; aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--divider-color); font-size: .8125rem; padding: 0; }
   .days button[aria-pressed=true] { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: transparent; }
   .item { display: flex; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--divider-color); align-items: center; }
   .item:first-child { border-top: 0; }
@@ -256,7 +267,7 @@ class AlertesCamerasPanel extends HTMLElement {
       return [h("div.card.pad", {}, h("h2", {}, "Aucune caméra trouvée"),
         h("p.muted", {}, "Ajoute d'abord tes caméras avec l'intégration Reolink de Home Assistant. Elles apparaîtront ici toutes seules."))];
     }
-    return data.cameras.map((camera) => this._camera(data, camera));
+    return [h("div.cameras", {}, data.cameras.map((camera) => this._camera(data, camera)))];
   }
 
   _camera(data, camera) {
