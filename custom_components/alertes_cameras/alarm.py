@@ -31,6 +31,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from .const import ARMED_MODES, DISARMED
+from .presence.engine import is_on
 from .rules import in_schedule
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ INVALID = (None, STATE_UNAVAILABLE, STATE_UNKNOWN)
 # Everything is off until it is chosen on the page.
 DEFAULTS: dict[str, dict[str, Any]] = {
     "common": {"people": [], "code": None},
-    "departure": {"enabled": False, "delay": 2, "notify": "silent"},
+    "departure": {"enabled": False, "delay": 2, "turn_off": [], "notify": "silent"},
     "arrival": {
         "enabled": False,
         "notify": "silent",
@@ -62,6 +63,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "covers_when": "day",
         "start": "08:00",
         "end": "21:00",
+        # Only when the sun is down.
+        "turn_on": [],
     },
     "night": {
         "enabled": False,
@@ -386,13 +389,11 @@ class AlarmRoutines:
             since, self._empty_since = self._empty_since, None
             # Unknown after a restart: the house was already empty.
             long_enough = since is None or dt_util.utcnow() - since >= REAL_ABSENCE
-            if (
-                self.config["arrival"]["enabled"]
-                and was_empty
-                and long_enough
-                and self._arrival_covers_allowed()
-            ):
-                self._run(self._arrival_covers())
+            if self.config["arrival"]["enabled"] and was_empty and long_enough:
+                if self._arrival_covers_allowed():
+                    self._run(self._arrival_covers())
+                if self.hass.states.is_state("sun.sun", "below_horizon"):
+                    self._arrival_lights()
             if self.config["arrival"]["enabled"] and self.state != DISARMED:
                 name = self._name(entity_id)
                 self._run(
@@ -435,7 +436,16 @@ class AlarmRoutines:
         )
 
     @callback
+    def _arrival_lights(self) -> None:
+        """Light the house, and keep these lights when the simulation stops."""
+        lights = self.config["arrival"]["turn_on"]
+        self.engine.presence.let_go(lights)
+        self._run(self._each("homeassistant", "turn_on", lights))
+
+    @callback
     def _everyone_left(self) -> None:
+        if self._nobody_home() and not self.in_alert:
+            self._run(self._switch_off())
         # Do not touch an alarm that is already set for an empty house, or ringing.
         if self._nobody_home() and self.state not in (
             *GONE_MODES,
@@ -450,6 +460,19 @@ class AlarmRoutines:
                     self.config["departure"]["notify"],
                 )
             )
+
+    async def _switch_off(self) -> None:
+        """Turn off what was left on, but not what the simulation turned on."""
+        await self._each(
+            "homeassistant",
+            "turn_off",
+            [
+                entity
+                for entity in self.config["departure"]["turn_off"]
+                if is_on(self.hass.states.get(entity))
+                and not self.engine.presence.lit(entity)
+            ],
+        )
 
     @callback
     def _cancel_leave(self) -> None:
@@ -475,7 +498,7 @@ class AlarmRoutines:
             return
         if self.state in GONE_MODES:
             if night["covers_away"]:
-                self._run(self._each("cover", "close_cover", night["covers"]))
+                self._close_for_night()
             return
         if not self._busy():
             self._go_to_bed()
@@ -513,9 +536,21 @@ class AlarmRoutines:
             self._waiting = None
 
     @callback
+    def _close_for_night(self) -> None:
+        """Close the covers, unless somebody may need them open."""
+        if self._smoky:
+            return
+        covers = [
+            cover
+            for cover in self.config["night"]["covers"]
+            if not self.engine.presence.controls(cover)
+        ]
+        self._run(self._each("cover", "close_cover", covers))
+
+    @callback
     def _go_to_bed(self) -> None:
         night = self.config["night"]
-        self._run(self._each("cover", "close_cover", night["covers"]))
+        self._close_for_night()
         if self.state == DISARMED:
             self._run(self._arm(night["mode"], "c'est l'heure", night["notify"]))
 
@@ -635,6 +670,11 @@ class AlarmRoutines:
         """List the blocks that are making noise or light."""
         return list(self._signals)
 
+    @property
+    def in_alert(self) -> bool:
+        """Tell whether an alert needs the lights and the covers."""
+        return bool(self._signals or self._smoky)
+
     @callback
     def _start_signal(self, block: str) -> None:
         self.stop_signal(block)
@@ -647,6 +687,7 @@ class AlarmRoutines:
         if task := self._signals.pop(block, None):
             task.cancel()
             self.engine.refresh_page()
+            self.engine.presence.tick_soon()
 
     async def _signal(self, block: str) -> None:
         """Turn on, blink, press and open until it is stopped."""
@@ -700,8 +741,12 @@ class AlarmRoutines:
         if block == "morning":
             self._run(self._morning_actions())
             return
+        if block == "departure":
+            self._run(self._switch_off())
+            return
         if block == "arrival":
             self._run(self._arrival_covers())
+            self._arrival_lights()
             return
         if block in self._signals:
             return

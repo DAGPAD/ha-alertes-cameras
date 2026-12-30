@@ -10,5 +10,5 @@
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/DAGPAD/ha-alertes-cameras/issues",
   "single_config_entry": true,
-  "version": "2.2.0"
+  "version": "3.0.0"
 }

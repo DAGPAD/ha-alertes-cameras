@@ -1,6 +1,6 @@
 # Sécurité maison pour Home Assistant
 
-L'alarme, les détecteurs de fumée et les alertes de tes caméras Reolink, réglés sur une seule page dans le menu de Home Assistant, sans YAML.
+L'alarme, les détecteurs de fumée, la simulation de présence et les alertes de tes caméras Reolink, réglés sur une seule page dans le menu de Home Assistant, sans YAML.
 
 ![Page de réglage, avec des appareils d'exemple](images/page.png)
 
@@ -10,8 +10,8 @@ Chaque bloc s'active séparément. Tout est éteint au départ.
 
 | Bloc | Ce qu'il fait |
 |---|---|
-| Départ | Active le mode Absent quand tous les habitants sont partis |
-| Arrivée | Désactive l'alarme quand un habitant rentre, et met chaque volet à la position choisie, par exemple seulement s'il fait jour |
+| Départ | Active le mode Absent quand tous les habitants sont partis, et éteint la télé, les lumières et les prises que tu choisis |
+| Arrivée | Désactive l'alarme quand un habitant rentre, et met chaque volet à la position choisie, par exemple seulement s'il fait jour. S'il fait nuit, allume les lumières choisies |
 | Nuit | À l'heure choisie, active l'alarme et ferme les volets, sauf si une pièce est encore occupée |
 | Matin | Au premier mouvement, désactive l'alarme, ouvre les volets, allume tes appareils et lance une radio |
 | Déclenchement | Quand l'alarme sonne : sirènes, lumières, clignotement, boutons et notification |
@@ -23,6 +23,18 @@ L'onglet montre aussi tes automatisations qui utilisent déjà l'alarme, pour co
 ## Fumée
 
 Choisis tes détecteurs, puis autant de sirènes, de lumières et de volets que tu veux. Ce bloc marche même si l'alarme est désactivée ou les alertes des caméras en pause. Il complète tes détecteurs et ne les remplace pas : si Home Assistant est arrêté, seule leur propre sirène sonne.
+
+## Présence
+
+Quand la maison est vide, l'appli allume tes lampes et ta télé et bouge tes volets, à des horaires un peu différents chaque jour. En mode **Automatique**, elle démarre avec l'alarme et s'arrête quand tu la désactives.
+
+**Qui commande les volets ?**
+
+- Pendant la simulation, c'est elle. Le bloc Nuit ne ferme pas un volet qu'elle garde ouvert.
+- Quand tu rentres, c'est le bloc Arrivée.
+- Si l'alarme sonne ou s'il y a de la fumée, la simulation ne touche plus à rien jusqu'à la fin de l'alerte.
+
+**Tu utilisais l'intégration séparée « Simulation de présence » ?** Ne la supprime pas tout de suite. Ouvre l'onglet Présence et appuie sur **Reprendre mes réglages ici** : tes réglages sont copiés, puis l'ancienne est coupée. Tant qu'elle est active, rien ne bouge depuis cet onglet. Ses deux entités (mode et en cours) existent aussi ici, sous un autre nom.
 
 ## Caméras
 

@@ -7,5 +7,11 @@
       }
     }
   },
-  "entity": { "switch": { "alerts": { "name": "Camera alerts" } } }
+  "entity": {
+    "binary_sensor": { "presence_running": { "name": "Presence simulation running" } },
+    "select": {
+      "presence_mode": { "name": "Presence simulation", "state": { "off": "Off", "auto": "Automatic", "on": "Running" } }
+    },
+    "switch": { "alerts": { "name": "Camera alerts" } }
+  }
 }

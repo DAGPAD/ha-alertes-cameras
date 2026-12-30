@@ -22,7 +22,7 @@ const ICONS = {
 const DAYS = [["L", "Lundi"], ["M", "Mardi"], ["M", "Mercredi"], ["J", "Jeudi"], ["V", "Vendredi"], ["S", "Samedi"], ["D", "Dimanche"]];
 const PAUSES = [["30 min", 30], ["1 h", 60], ["8 h", 480], ["Sans limite", null]];
 const COOLDOWNS = [[0, "Aucun délai"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"], [60, "1 h"]];
-const TABS = [["cameras", "Caméras"], ["alarm", "Alarme"], ["smoke", "Fumée"], ["history", "Journal"], ["settings", "Réglages"]];
+const TABS = [["cameras", "Caméras"], ["alarm", "Alarme"], ["smoke", "Fumée"], ["presence", "Présence"], ["history", "Journal"], ["settings", "Réglages"]];
 const DEVICES = ["light", "switch", "siren", "remote", "media_player", "fan", "input_boolean", "scene", "script"];
 const TYPES = {
   light: "lumière", switch: "prise ou interrupteur", siren: "sirène", remote: "télécommande", media_player: "lecteur", fan: "ventilateur",
@@ -167,6 +167,7 @@ class AlertesCamerasPanel extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    if (this._child) this._child.hass = hass;
     if (first && this.isConnected) this._subscribe();
     /* Names and states of the chosen devices are shown on these pages. */
     if (this._shown?.some((id) => this._states[id] !== hass.states[id])) this._render();
@@ -175,6 +176,7 @@ class AlertesCamerasPanel extends HTMLElement {
   set narrow(narrow) {
     if (narrow === this._narrow) return;
     this._narrow = narrow;
+    if (this._child) this._child.narrow = narrow;
     this._render();
   }
 
@@ -231,12 +233,14 @@ class AlertesCamerasPanel extends HTMLElement {
     this._late = false;
     this._shown = [];
     this._states = this._hass?.states || {};
+    /* The simulation has its own element, kept outside of what is drawn again. */
+    if (this._tab !== "presence" && this._child) { this._child.remove(); this._child = undefined; }
     const key = active?.dataset?.key;
     const data = this._data;
     const scroll = this.shadowRoot.querySelector(".tabs")?.scrollLeft;
     const page = !data
       ? [h("p.muted", {}, this._error || "Chargement…")]
-      : [...this._ringing(data), this._status(data), ...this._warnings(data), this._tabBar(), ...this[`_${this._tab}`](data)];
+      : [...this._ringing(data), this._status(data), ...this._warnings(data), this._tabBar(), ...(this._tab === "presence" ? this._presence_tab() : this[`_${this._tab}`](data))];
     this.shadowRoot.replaceChildren(
       h("style", {}, STYLE),
       h("div.bar", {},
@@ -559,12 +563,18 @@ class AlertesCamerasPanel extends HTMLElement {
         h("div.field", {}, h("div.label", {}, "Code de l'alarme"), code,
           r.common.has_code && h("button.chip", { style: "justify-self:start", "data-key": "nocode", disabled: this._locked, onclick: () => this._set("common", { code: null }) }, "Oublier le code"))] },
       { id: "departure", image: "mdi:exit-run", title: "Départ", missing: nobody,
-        summary: `Maison vide${r.departure.delay ? ` depuis ${r.departure.delay} min` : ""} : mode Absent`, form: () => [
+        summary: join(`Maison vide${r.departure.delay ? ` depuis ${r.departure.delay} min` : ""} : mode Absent`, r.departure.turn_off.length && `éteint ${count(r.departure.turn_off.length, "appareil", "appareils")}`), form: () => [
           this._choice("departure", "delay", "Attendre avant d'activer", [[0, "Tout de suite"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [15, "15 min"]]),
+          this._group(this._picker("departure", "turn_off", "Appareils à éteindre", ["light", "switch", "media_player", "fan", "remote", "input_boolean"], { help: "Télé, lumières, prises… Seulement ceux restés allumés. La simulation de présence peut les rallumer ensuite." }),
+            r.departure.turn_off.length > 0 && this._try("departure", "Essayer d'éteindre")),
           this._level("departure")] },
       { id: "arrival", image: "mdi:home-import-outline", title: "Arrivée", missing: nobody,
-        summary: join("Désactive l'alarme", count(Object.keys(r.arrival.covers).length, "volet", "volets")), form: () => [
-          this._arrivalCovers(r.arrival), this._level("arrival")] },
+        summary: join("Désactive l'alarme", count(Object.keys(r.arrival.covers).length, "volet", "volets"), r.arrival.turn_on.length && `allume ${count(r.arrival.turn_on.length, "appareil", "appareils")} s'il fait nuit`), form: () => [
+          this._arrivalCovers(r.arrival),
+          this._picker("arrival", "turn_on", "Lumières à allumer s'il fait nuit", DEVICES, { help: "Après le coucher du soleil. Elles restent allumées quand la simulation de présence s'arrête." }),
+          this._level("arrival"),
+          (Object.keys(r.arrival.covers).length > 0 || r.arrival.turn_on.length > 0) && h("div.full", {}, this._try("arrival", "Essayer les volets et les lumières")),
+          h("div.muted.full", {}, "Volets et lumières : seulement si la maison était vide depuis au moins 5 minutes.")] },
       { id: "night", image: "mdi:weather-night", title: "Nuit", missing: !r.night.days.length && "Aucun jour coché.",
         summary: join(`${r.night.time} : mode ${(MODES[r.night.mode] || [r.night.mode])[0]}`, r.night.covers.length && `ferme ${count(r.night.covers.length, "volet", "volets")}`), form: () => [
           h("div.field", {}, h("div.label", {}, "Heure et jours"), h("div.row", {}, this._clock("night", "time", "Heure"), this._days("night"))),
@@ -573,7 +583,7 @@ class AlertesCamerasPanel extends HTMLElement {
             r.night.sensors.length > 0 && this._check("night", "wait", "Attendre que la pièce soit libre depuis 5 min, pendant 3 h au plus")),
           this._group(this._picker("night", "covers", "Volets à fermer", ["cover"]),
             r.night.covers.length > 0 && this._check("night", "covers_away", "Les fermer aussi en mode Absent"),
-            r.night.covers_away && h("div.muted", {}, "À laisser éteint si Simulation de présence gère déjà tes volets.")),
+            r.night.covers_away && h("div.muted", {}, "Pendant une simulation de présence, un volet qu'elle garde ouvert le reste.")),
           this._level("night")] },
       { id: "morning", image: "mdi:weather-sunset-up", title: "Matin", missing: !r.morning.sensors.length && "Choisis au moins un détecteur de mouvement.",
         summary: join(`${r.morning.start} à ${r.morning.end} : désactive l'alarme`, count(r.morning.covers.length, "volet", "volets"), count(r.morning.turn_on.length, "appareil", "appareils"), r.morning.media?.title), form: () => [
@@ -629,7 +639,6 @@ class AlertesCamerasPanel extends HTMLElement {
     if (!ids.length) return box;
     box.append(this._choice("arrival", "covers_when", "Bouger les volets", [["day", "Seulement s'il fait jour"], ["hours", "Seulement à certaines heures"], ["always", "À toute heure"]]));
     if (a.covers_when === "hours") box.append(h("div.row", {}, "Entre", this._clock("arrival", "start", "Début des volets"), "et", this._clock("arrival", "end", "Fin des volets")));
-    box.append(h("div.muted", {}, "Seulement si la maison était vide depuis au moins 5 minutes."), this._try("arrival", "Essayer les volets"));
     return box;
   }
 
@@ -691,6 +700,25 @@ class AlertesCamerasPanel extends HTMLElement {
     ];
   }
 
+  /* ---------- Presence simulation ---------- */
+
+  _presence_tab() {
+    if (!this._child && !this._loading) {
+      this._loading = true;
+      import(new URL(`./presence.js${new URL(import.meta.url).search}`, import.meta.url)).then((module) => {
+        module.define({ STYLE, h, icon, DAYS });
+        this._loading = false;
+        if (this._tab !== "presence" || this._child) return;
+        this._child = document.createElement("alertes-cameras-presence");
+        this._child.narrow = this._narrow;
+        this._child.hass = this._hass;
+        this.append(this._child);
+        this._render();
+      }).catch(() => { this._toast("La page Présence ne s'est pas chargée. Recharge la page."); });
+    }
+    return [this._child ? h("slot") : h("p.muted", {}, "Chargement…")];
+  }
+
   /* ---------- History ---------- */
 
   _history(data) {
@@ -727,7 +755,7 @@ class AlertesCamerasPanel extends HTMLElement {
           h("div.grow", {}, info.name, h("div.muted", {}, info.help)),
           h("button.chip", { "data-key": `test${level}`, "aria-label": `Essayer ${info.name}`, disabled: this._locked || !chosen.length, onclick: () => this._test(level) }, "Envoyer")))),
       h("div.card.pad", { style: "display:grid;gap:12px" }, h("h2", {}, "Alarme"),
-        h("div.muted", {}, "Les alertes des caméras et l'onglet Alarme utilisent cette alarme."),
+        h("div.muted", {}, "Toute l'appli suit cette alarme."),
         this._select("alarm", "Alarme", [["", "Aucune, toujours le même niveau"], ...alarms], data.alarm || "",
           (v) => this._call("settings", { changes: { alarm: v || null } }))),
     )];

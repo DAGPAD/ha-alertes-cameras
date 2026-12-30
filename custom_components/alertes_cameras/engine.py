@@ -40,6 +40,7 @@ from .const import (
     PANEL_PATH,
     SIGNAL_UPDATE,
 )
+from .presence.engine import PresenceEngine
 from .rules import default_rule, in_schedule, level_for, merge_rule
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,6 +69,7 @@ class AlertEngine:
         self.history: list[dict[str, Any]] = []
         self.images: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
         self.routines = AlarmRoutines(self)
+        self.presence = PresenceEngine(self)
         self._last_mode: str | None = None
         self._last_sent: dict[str, tuple[datetime, int]] = {}
         self._detections: dict[str, er.RegistryEntry] = {}
@@ -78,6 +80,7 @@ class AlertEngine:
 
     async def async_load(self) -> None:
         """Read the saved settings."""
+        await self.presence.async_load()
         data = await self._store.async_load()
         if data is None:
             alarms = self.alarm_options()
@@ -108,10 +111,12 @@ class AlertEngine:
         self._track()
         self._schedule_resume()
         self.routines.refresh()
+        self.presence.async_start()
 
     async def async_stop(self) -> None:
         """Stop and save."""
         self.routines.stop()
+        await self.presence.async_stop()
         for unsub in (self._unsub_states, self._unsub_pause):
             if unsub:
                 unsub()
@@ -341,6 +346,7 @@ class AlertEngine:
             self._last_mode = None
             self._track()
             self.routines.refresh()
+            self.presence.alarm_chosen()
         if "phones" in changes:
             self.phones = changes["phones"]
         self._changed()

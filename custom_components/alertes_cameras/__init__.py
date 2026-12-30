@@ -1,4 +1,4 @@
-"""Alarm routines and alerts of the Reolink cameras."""
+"""Alarm routines, presence simulation and alerts of the Reolink cameras."""
 
 from __future__ import annotations
 
@@ -17,21 +17,28 @@ from homeassistant.loader import async_get_integration
 from . import api
 from .const import DOMAIN, PANEL_PATH
 from .engine import AlertEngine
+from .presence import api as presence_api
+from .presence.const import STORE_KEY
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-PLATFORMS = [Platform.SWITCH]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SELECT, Platform.SWITCH]
 PANEL_URL = f"/{DOMAIN}/panel.js"
+PRESENCE_URL = f"/{DOMAIN}/presence.js"
 
 type AlertConfigEntry = ConfigEntry[AlertEngine]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Serve the settings page."""
-    path = Path(__file__).parent / "frontend" / "panel.js"
+    folder = Path(__file__).parent / "frontend"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(PANEL_URL, str(path), False)]
+        [
+            StaticPathConfig(PANEL_URL, str(folder / "panel.js"), False),
+            StaticPathConfig(PRESENCE_URL, str(folder / "presence.js"), False),
+        ]
     )
     api.async_register(hass)
+    presence_api.async_register(hass)
     return True
 
 
@@ -69,3 +76,4 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> bo
 async def async_remove_entry(hass: HomeAssistant, entry: AlertConfigEntry) -> None:
     """Delete the saved settings."""
     await Store(hass, 1, DOMAIN).async_remove()
+    await Store(hass, 1, STORE_KEY).async_remove()
